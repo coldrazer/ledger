@@ -11,7 +11,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM python:3.13-slim-bookworm AS app
+FROM python:3.15-slim-bookworm AS app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
     RL_HOSTED=1 RL_STORAGE=s3 RL_HOME=/data RL_SANDBOX=1 RL_LOG_LEVEL=INFO
 RUN apt-get update \
