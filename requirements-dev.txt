@@ -1,0 +1,13 @@
+# Tests and tools: the app, the hosted extras, and what the suite drives them with.
+-r requirements-hosted.txt
+pytest>=8
+hypothesis>=6.100
+playwright>=1.50
+moto[server]>=5.0
+python-hcl2>=7.0
+pyyaml>=6.0
+# lint, security scan, known-vulnerability check and the lock tool (the CI lint job)
+ruff>=0.8
+bandit[toml]>=1.8
+pip-audit>=2.7
+uv>=0.5

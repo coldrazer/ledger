@@ -1,0 +1,5 @@
+# Optional extras. Install separately; the app runs without them.
+#   pip install -r requirements-ocr.txt
+docling>=2.0
+paddleocr>=2.7
+paddlepaddle>=2.6

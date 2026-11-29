@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+bench/golden/
+bench/real/
+bench/*.json
+.hypothesis/
+web/node_modules/
+dist/
+.DS_Store
+generated_images/
+.env
+*.log

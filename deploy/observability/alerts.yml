@@ -1,0 +1,127 @@
+# Prometheus recording and alerting rules for Receipt Ledger (spec item 97). Targets are in docs/slo.md.
+# Every alert names a runbook; tests/test_ops.py checks that each metric here exists and each runbook is there.
+groups:
+  - name: receipt-ledger-slo
+    rules:
+      - record: rl:api_requests:rate5m
+        expr: sum(rate(rl_http_requests_total{route=~"/api/.*"}[5m]))
+      - record: rl:api_errors:rate5m
+        expr: sum(rate(rl_http_requests_total{route=~"/api/.*",status=~"5.."}[5m]))
+      - record: rl:api_error_ratio:rate5m
+        expr: rl:api_errors:rate5m / clamp_min(rl:api_requests:rate5m, 1e-9)
+      - record: rl:api_error_ratio:rate1h
+        expr: sum(rate(rl_http_requests_total{route=~"/api/.*",status=~"5.."}[1h])) / clamp_min(sum(rate(rl_http_requests_total{route=~"/api/.*"}[1h])), 1e-9)
+      - record: rl:api_error_ratio:rate6h
+        expr: sum(rate(rl_http_requests_total{route=~"/api/.*",status=~"5.."}[6h])) / clamp_min(sum(rate(rl_http_requests_total{route=~"/api/.*"}[6h])), 1e-9)
+      - record: rl:upload_ready_seconds:p95_30m
+        expr: histogram_quantile(0.95, sum by (le) (rate(rl_upload_ready_seconds_bucket[30m])))
+      - record: rl:ocr_error_ratio:rate10m
+        expr: sum(rate(rl_ai_requests_total{outcome="error"}[10m])) / clamp_min(sum(rate(rl_ai_requests_total[10m])), 1e-9)
+      - record: rl:packet_success_ratio:6h
+        expr: sum(increase(rl_packets_total{outcome="ok"}[6h])) / clamp_min(sum(increase(rl_packets_total[6h])), 1e-9)
+
+      # API availability, 99.5% over 30 days: page on a fast burn, ticket on a slow one (multi-window burn rates)
+      - alert: ApiErrorBudgetFastBurn
+        expr: rl:api_error_ratio:rate5m > (14.4 * 0.005) and rl:api_error_ratio:rate1h > (14.4 * 0.005)
+        for: 2m
+        labels: {severity: page}
+        annotations:
+          summary: "API 5xx errors are burning the monthly error budget fast ({{ $value | humanizePercentage }})"
+          runbook: docs/runbooks/api-errors.md
+      - alert: ApiErrorBudgetSlowBurn
+        expr: rl:api_error_ratio:rate1h > (6 * 0.005) and rl:api_error_ratio:rate6h > (6 * 0.005)
+        for: 15m
+        labels: {severity: ticket}
+        annotations:
+          summary: "API 5xx errors above budget for hours"
+          runbook: docs/runbooks/api-errors.md
+
+      # Upload to ready: 95% of files read and ready within 2 minutes
+      - alert: UploadToReadySlow
+        expr: rl:upload_ready_seconds:p95_30m > 120
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "95th percentile upload-to-ready time is {{ $value | humanizeDuration }}"
+          runbook: docs/runbooks/queue.md
+
+      # OCR (Gemini) error rate under 5%; page at 20%
+      - alert: OcrErrorRateHigh
+        expr: rl:ocr_error_ratio:rate10m > 0.20 and sum(rate(rl_ai_requests_total[10m])) > 0.05
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of Gemini calls are failing"
+          runbook: docs/runbooks/ocr-failover.md
+
+      # Packet builds: 99.5% succeed
+      - alert: PacketBuildsFailing
+        expr: increase(rl_packets_total{outcome="failed"}[30m]) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "{{ $value }} packet builds failed in the last 30 minutes"
+          runbook: docs/runbooks/packet-rebuild.md
+      - alert: PacketSuccessBelowTarget
+        expr: rl:packet_success_ratio:6h < 0.995 and sum(increase(rl_packets_total[6h])) >= 20
+        labels: {severity: page}
+        annotations:
+          summary: "Packet build success {{ $value | humanizePercentage }} over 6 hours"
+          runbook: docs/runbooks/packet-rebuild.md
+
+      # The queue: dead letters growing, lag spikes, stuck workers, a lane left paused
+      - alert: DeadLettersGrowing
+        expr: sum(rl_queue_jobs{status="dead"}) - sum(rl_queue_jobs{status="dead"} offset 30m) > 5
+        labels: {severity: page}
+        annotations:
+          summary: "The dead-letter list grew by {{ $value }} in 30 minutes"
+          runbook: docs/runbooks/queue.md
+      - alert: FastLaneLagging
+        expr: max(rl_queue_lag_seconds{lane="fast"}) > 300
+        for: 10m
+        labels: {severity: page}
+        annotations:
+          summary: "The oldest due job in the fast lane has waited {{ $value | humanizeDuration }}"
+          runbook: docs/runbooks/queue.md
+      - alert: BulkLaneLagging
+        expr: max(rl_queue_lag_seconds{lane="bulk"}) > 3600
+        for: 30m
+        labels: {severity: ticket}
+        annotations:
+          summary: "The bulk lane is an hour behind"
+          runbook: docs/runbooks/queue.md
+      - alert: WorkersStuck
+        expr: sum(rl_jobs_stuck) > 0
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "{{ $value }} jobs have been running far longer than any job should"
+          runbook: docs/runbooks/queue.md
+      - alert: LanePausedForEveryone
+        expr: max(rl_queue_paused) == 1
+        for: 2h
+        labels: {severity: ticket}
+        annotations:
+          summary: "A queue lane has been paused for every organization for over 2 hours"
+          runbook: docs/runbooks/queue.md
+
+      # Calls to a model nobody has priced: their cost is missing from every figure until someone sets one
+      - alert: UnpricedModelInUse
+        expr: sum by (model) (increase(rl_ai_unpriced_calls_total[1h])) > 0
+        labels: {severity: ticket}
+        annotations:
+          summary: "Calls to {{ $labels.model }} have no price on file, so their cost isn't counted"
+          runbook: docs/runbooks/ocr-spend.md
+
+      # One organization's OCR spend jumping well above its own normal
+      - alert: TenantOcrSpendSpike
+        expr: |
+          (sum by (org_id) (increase(rl_ai_spend_usd_total[1h])) > 2)
+          and
+          (sum by (org_id) (increase(rl_ai_spend_usd_total[1h])) > 5 * (sum by (org_id) (increase(rl_ai_spend_usd_total[7d])) / 168))
+        for: 15m
+        labels: {severity: page}
+        annotations:
+          summary: "Organization {{ $labels.org_id }} spent ${{ $value | printf \"%.2f\" }} on reading in an hour"
+          runbook: docs/runbooks/ocr-spend.md
+      # The monthly restore drill reports to CloudWatch (ReceiptLedger/RestoreDrillSuccess); its alarm is in
+      # deploy/terraform/drill.tf.

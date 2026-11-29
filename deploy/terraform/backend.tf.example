@@ -1,0 +1,10 @@
+# Copy to backend.tf and fill in. The state bucket must be private, versioned and encrypted.
+terraform {
+  backend "s3" {
+    bucket       = "my-terraform-state"
+    key          = "receipt-ledger/production.tfstate"
+    region       = "us-west-2"
+    encrypt      = true
+    use_lockfile = true
+  }
+}

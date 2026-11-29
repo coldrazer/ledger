@@ -1,0 +1,26 @@
+# Tool settings only; the app is run from this folder (python -m receipt_ledger / rl.py), not installed as a package.
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["web", "receipt_ledger/static", "bench/golden"]
+
+[tool.ruff.lint]
+# Pyflakes (unused and undefined names), syntax errors, exception chaining, and explicit time zones.
+# Line length is not enforced: long SQL and UI strings read better whole.
+select = ["F", "E9", "B904", "DTZ"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["DTZ"]      # tests build fixed calendar dates on purpose
+
+[tool.bandit]
+exclude_dirs = ["tests", "receipt_ledger/static"]
+# Reviewed in the audit (docs/audit) and kept off so the scan stays useful:
+# B608  SQL built with f-strings: only identifiers from in-code allowlists and "?" placeholders are interpolated;
+#       every value is a bound parameter (the audit checked each one).
+# B110 / B112  try/except/pass|continue: best-effort cleanup and optional features (keychain, thumbnails).
+# B311  random: retry jitter, sample data and test fixtures, never secrets (those use `secrets`).
+# B404 / B603 / B607  subprocess: fixed argument lists, no shell, for the parser sandbox, OCR and `unshare`.
+# B105  "hardcoded password": matches setting and column names (imap_password, "password_hash"), never a secret;
+#       secrets in the repository are checked separately (the audit found none).
+skips = ["B105", "B608", "B110", "B112", "B311", "B404", "B603", "B607"]

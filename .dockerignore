@@ -1,0 +1,13 @@
+.git
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+web/node_modules
+receipt_ledger/static/app
+bench/golden
+bench/real
+tests
+deploy/terraform/.terraform
+*.tfstate*
+.env

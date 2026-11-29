@@ -1,0 +1,20 @@
+# Weekly update proposals. Python ones edit requirements*.txt; run scripts/lock.sh in the pull request so the hashed
+# lock files follow (the CI lint job fails until they do).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: weekly}
+    groups:
+      python: {patterns: ["*"], update-types: [minor, patch]}
+  - package-ecosystem: npm
+    directory: /web
+    schedule: {interval: weekly}
+    groups:
+      web: {patterns: ["*"], update-types: [minor, patch]}
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly}
