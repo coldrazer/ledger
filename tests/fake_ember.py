@@ -3,9 +3,7 @@
 A stand-in for the Meta Model API (Chat Completions) used by tests.
 Run standalone: python tests/fake_ember.py 8799
 """
-import hashlib
 import json
-import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -47,28 +45,6 @@ def _receipt(body):
                       "subtotal": {"page": 0, "box_2d": [560, 560, 600, 920]},
                       "tax": {"page": 0, "box_2d": [600, 560, 635, 920]}},
             "notes": "Faded thermal paper"}
-
-
-def _reply(body):
-    tools = body.get("tools") or []
-    if tools:
-        tool_msgs = [m for m in body.get("messages", []) if m.get("role") == "tool"]
-        if not tool_msgs:
-            # First turn: ask for overview when user mentions total, else answer.
-            exp = body.get("messages", [])[-1] if body.get("messages") else {}
-            content = exp.get("content", "")
-            txt = content if isinstance(content, str) else _text(body)
-            if "total" in txt.lower() or "how much" in txt.lower():
-                call = {"id": "call_overview", "type": "function",
-                        "function": {"name": "overview", "arguments": '{"project": "all"}'}}
-            else:
-                return ("I can search, tidy and file receipts. What should I do?", None)
-                # returns (text, calls) handled below
-            raise AssertionError("unreachable")
-        # After tool result: thank-you turn.
-        return ("Done.", None)
-    # Receipt JSON path: emit constrained JSON as text.
-    return (json.dumps(_receipt(body)), None)
 
 
 class H(BaseHTTPRequestHandler):

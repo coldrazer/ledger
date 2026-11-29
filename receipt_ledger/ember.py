@@ -16,7 +16,6 @@ are normalized back to Gemini-style functionCall parts for agent.py.
 No embedding model exists in the Meta catalog, so embed() raises EmberError
 and meaning search is disabled rather than falling back to Google.
 """
-import base64
 import json
 import logging
 import os
@@ -38,7 +37,7 @@ from .gemini import (  # noqa: F401  (provider-neutral helpers, re-exported for 
 )
 
 try:
-    from PIL import Image, ImageOps
+    from PIL import Image
 except ImportError:  # pragma: no cover
     Image = None
 

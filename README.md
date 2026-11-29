@@ -55,7 +55,7 @@ The provider is resolved through one module so the product build and hackathon b
 | Reading | fields + confidence + box per page | same shape, `muse-ember-1.0` |
 | Cost brake | `ai_daily_page_cap` (pages/day) | budget governor, integer micros |
 
-- **Gemini defaults:** `gemini-3.8-flash` reading/pilot, `gemini-3.5-flash-lite` fallback, `gemini-embedding-2` for meaning search. Every read returns fields with confidence and a box; fields under 90% are flagged; your edits are never overwritten.
+- **Gemini defaults:** `gemini-3.8-flash` reading/pilot, `gemini-3.1-flash-lite` fallback, `gemini-embedding-2` for meaning search. Every read returns fields with confidence and a box; fields under 90% are flagged; your edits are never overwritten.
 - **Ember:** base URL `https://api.meta.ai/v1`, model `muse-ember-1.0`. Meaning search is off (the Meta catalog has no embedding model) — nothing falls back to Google. Rates default to $0.10 / $0.004 / $0.50 per million tokens (tripled above 200k input tokens).
 - **Governor:** `receipt_ledger/governor.py` + `spend_ledger` reserve/settle on every Ember call. Soft stop $8.00 pauses, hard stop $9.50 refuses, ceiling $10.00 is a database CHECK. A settlement that crosses a threshold still writes; orphans settle at the full estimate on startup. `GET /api/spend`, `GET /api/spend/trace`, `rl trace export` (complete-or-refuse, never truncated).
 - **Submission mode** (`RL_SUBMISSION=1`): Ember forced, Gemini blocked, `RL_AI_FALLBACK_BASE_URL` fallback disabled, governor is the brake (page cap does not apply).

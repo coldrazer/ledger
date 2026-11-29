@@ -1,6 +1,5 @@
 """Ember provider contract, governor, submission mode and trace (addon.md item 7)."""
 # Muse Ember as co-author: Muse Ember (Meta's model), 2026-11-28. Main author: Apex Studio.
-import json
 import socket
 import threading
 import time

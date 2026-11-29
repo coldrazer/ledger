@@ -128,11 +128,17 @@ BLOCKED = ("socket.", "subprocess.", "os.system", "os.exec", "os.posix_spawn", "
            "os.symlink", "os.truncate", "shutil.", "ctypes.", "urllib.", "http.", "ftplib.", "smtplib.", "webbrowser.")
 
 
-def _jail():
-    """No sockets, programs or file writes from here on. Reading is allowed (Python still imports lazily)."""
+def _jail(allow_ctypes_call=False):
+    """No sockets, programs or file writes from here on. Reading is allowed (Python still imports lazily).
+
+    allow_ctypes_call is for the pdf_page task only: pypdfium2 talks to its already loaded native
+    library through ctypes, so the jail lets those calls through. Loading a new library stays
+    blocked (ctypes.dlopen and ctypes.dlsym are not exempted), and every other block stands."""
     import resource
 
     def hook(event, args):
+        if allow_ctypes_call and event in ("ctypes.call_function", "ctypes.call_cdeclfunction"):
+            return
         if event.startswith(BLOCKED):
             raise PermissionError(f"blocked in the parser sandbox: {event}")
         if event == "open" and len(args) > 1 and isinstance(args[1], str) and any(m in args[1] for m in "wax+"):
@@ -203,7 +209,7 @@ def _child(task, data, kw):
     if task == "pdf_page":
         import pypdfium2 as pdfium
         from PIL import Image, PngImagePlugin  # noqa: F401 - imported before the jail closes
-        _jail()
+        _jail(allow_ctypes_call=True)
         doc = pdfium.PdfDocument(data)
         try:
             if kw["page"] >= len(doc):

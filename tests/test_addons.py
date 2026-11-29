@@ -37,9 +37,7 @@ def test_matching_v2_tolerance_and_candidates(app_db, project):
     e = app_db.execute("SELECT * FROM ledger_entries WHERE id=?", (eid,)).fetchone()
     s = reconcile.score(line, e, "USD", 3)
     assert s > 0.5
-    sid = app_db.execute("SELECT id FROM statements LIMIT 1").fetchone()
     # Import a statement in memory then ask candidates via the matcher.
-    import csv as _csv
     text = "Date,Description,Amount\n11/05/2026,ACME COFFEE,100.50\n"
     res = reconcile.import_statement(text.encode(), "stmt.csv", "test", c=app_db)
     assert res["lines"] >= 1

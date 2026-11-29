@@ -3,7 +3,6 @@
 import sys
 import types
 
-import pytest
 
 from receipt_ledger import ai, db, ledger, paddle_fallback, provider
 

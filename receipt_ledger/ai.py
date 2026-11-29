@@ -216,7 +216,8 @@ def semantic_search(q, limit=20, project="all", c=None):
     text = q if "embedding-001" in model else f"task: search result | query: {q}"
     qv = provider.module(c).Client(c=c).embed([text], model, dims, task="RETRIEVAL_QUERY")[0]
     from . import vectors
-    scores = vectors.search(c, list(qv), model, limit)
+    # vectors.search returns (entry_id, score); the brute force fallback below builds (score, entry_id)
+    scores = [(score, eid) for eid, score in vectors.search(c, list(qv), model, limit)]
     if not scores:
         for e in c.execute("SELECT e.entry_id, e.vec FROM embeddings e JOIN ledger_entries r ON r.id=e.entry_id "
                            "WHERE r.deleted_at IS NULL AND e.model=?", (model,)):

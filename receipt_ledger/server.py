@@ -1342,7 +1342,6 @@ def cost_alert(ctx: Ctx = Depends(auth)):
 def spend_trace(ctx: Ctx = Depends(auth)):
     """Download the prompt/token trace as JSON (item 4). Complete or refuse."""
     import json as _json
-    from pathlib import Path as _P
     c = db.conn()
     rows = governor.export_rows(c)
     out = []
