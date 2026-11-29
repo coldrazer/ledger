@@ -63,7 +63,7 @@ jobs:
       run: {working-directory: deploy/terraform}
     steps:
       - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
       - name: terraform fmt (advisory until the files have been through `terraform fmt` once)
         run: terraform fmt -check -recursive -diff
         continue-on-error: true
