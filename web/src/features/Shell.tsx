@@ -1,16 +1,16 @@
 import { Command } from "cmdk";
 import {
   Bot, CheckCircle2, ClipboardCheck, FileCheck2, FilePlus2, FolderKanban, Inbox, Keyboard, LayoutDashboard, Moon,
-  Palette, Plus, Receipt, ScanSearch, Search, Settings, Sun, Upload, WifiOff, X,
+  Palette, Plus, Receipt, ScanSearch, Search, Settings, Sparkles, Sun, Upload, WifiOff, X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { api, type Entry } from "../lib/api";
 import { useAppState, useOverview, useProjects, refreshLedger } from "../lib/queries";
 import { fmt } from "../lib/money";
-import { BUSY, useUI } from "../lib/store";
+import { BUSY, errorToast, useUI } from "../lib/store";
 import { filesFromDrop, type Known, uploadFiles } from "../lib/upload";
-import { AskHost, ChoiceHost, choose, Kbd, LiveRegions, Modal, Rail, Status, Toasts } from "../ui/kit";
+import { AskHost, ChoiceHost, choose, confirm, Kbd, LiveRegions, Modal, Rail, Status, Toasts } from "../ui/kit";
 
 export function Logo() {
   return (
@@ -196,6 +196,24 @@ function Offline() {
   return <div className="offline" role="status"><WifiOff size={16} /> You're offline. Edits are kept here{queue.length ? ` (${queue.length} waiting)` : ""} and sent when you reconnect.</div>;
 }
 
+function DemoBanner() {
+  const { data: st } = useAppState();
+  if (!st?.demo) return null;
+  return (
+    <div className="demo-banner" role="status">
+      <Sparkles size={15} aria-hidden />
+      <span>Demo mode — sample receipts loaded.</span>
+      {!st.hosted && (
+        <button type="button" className="btn sm" onClick={async () => {
+          if (await confirm({ title: "Exit demo mode?", body: "Your database moves to backups so you can set up a real Personal or Business ledger.", ok: "Exit demo" })) {
+            try { await api("/api/reset", { json: { confirm: "DELETE EVERYTHING" } }); location.href = "/"; } catch (e) { errorToast(e); }
+          }
+        }}>Exit demo &amp; start real ledger</button>
+      )}
+    </div>
+  );
+}
+
 function useShortcuts() {
   const set = useUI((s) => s.set);
   const target = useDropTarget();
@@ -261,6 +279,7 @@ export function Shell({ title, actions, children, search, crumb, status, total, 
       </aside>
       <div className="main">
         <Offline />
+        <DemoBanner />
         <header className="top">
           <div className="title">
             {crumb && <><Link href={crumb.href} className="crumb">{crumb.label}</Link><span className="crumb" aria-hidden>/</span></>}

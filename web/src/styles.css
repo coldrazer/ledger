@@ -428,6 +428,7 @@ a.kpi:hover { border-color: var(--rule2) }
 .veil { position: fixed; inset: 10px; border: 2px dashed var(--focus); border-radius: var(--r-lg); background: color-mix(in srgb, var(--panel) 75%, transparent); backdrop-filter: blur(3px); display: grid; place-items: center; z-index: var(--z-command); color: var(--ink); font-weight: 650; font-size: 22px; pointer-events: none; animation: fade .12s }
 .veil small { display: block; font-weight: 500; font-size: 14px; color: var(--mute); text-align: center; margin-top: 6px }
 .offline { position: sticky; top: 0; z-index: calc(var(--z-sticky) + 1); display: flex; gap: 10px; align-items: center; justify-content: center; padding: 6px 12px; background: var(--warn-bg); color: var(--warn); border-bottom: 1px solid var(--warn-line); font-size: 13px; font-weight: 600 }
+.demo-banner { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 7px 14px; background: var(--subtle); color: var(--ink); border-bottom: 1px solid var(--rule); font-size: 13px; font-weight: 550 }
 .lockbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-radius: var(--r-sm); background: var(--lock-bg); border: 1px solid var(--lock-line); color: var(--lock); font-size: 13px }
 .lockbar svg { width: 16px; height: 16px; flex: none }
 
@@ -470,6 +471,9 @@ a.kpi:hover { border-color: var(--rule2) }
 .hero svg.big { width: 30px; height: 30px }
 .hero h2 { font-size: 22px; line-height: 28px }
 .hero ul { margin: 0; padding-left: 18px; opacity: .85; font-size: 14px; display: grid; gap: 4px }
+.demo-cta { width: 100%; display: flex; align-items: center; gap: 14px; text-align: left; padding: 14px 18px; border-radius: var(--r-lg); border: 1px dashed color-mix(in srgb, var(--band-ink) 32%, transparent); background: color-mix(in srgb, var(--band-ink) 4%, transparent); color: inherit; cursor: pointer; transition: transform .25s var(--ease-spring), background-color .2s, border-color .2s }
+:root[data-theme=editorial] .demo-cta { background: var(--panel); border-color: var(--rule2) }
+.demo-cta:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--band-ink) 55%, transparent); background: color-mix(in srgb, var(--band-ink) 8%, transparent) }
 .wizard .panel { color: var(--ink) }
 .steps { display: flex; gap: 6px } .steps i { height: 3px; flex: 1; border-radius: 99px; background: color-mix(in srgb, var(--band-ink) 22%, transparent) } .steps i.on { background: var(--focus) }
 :root[data-theme=glass] .steps i.on { background: var(--lime) }
@@ -494,7 +498,17 @@ a.kpi:hover { border-color: var(--rule2) }
 .folder-edit.drag { border-color: var(--focus); opacity: .7 }
 .folder-edit .grip { cursor: grab; color: var(--mute2) }
 .folder-edit input:not([type=color]) { min-height: 30px; font-size: 13px; padding: 4px 8px }
-.chat { display: grid; grid-template-rows: 1fr auto; height: calc(100vh - var(--top) - 60px); min-height: 420px; gap: 10px }
+.chat { display: grid; grid-template-rows: 1fr auto auto; height: calc(100vh - var(--top) - 60px); min-height: 420px; gap: 10px }
+.chat-drag { outline: 2px dashed var(--focus); outline-offset: -6px }
+.chat-form { display: flex; gap: 8px; align-items: center }
+.attach-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--rule); background: var(--subtle) }
+.attach-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; padding: 3px 4px 3px 8px; border: 1px solid var(--rule); border-radius: 999px; background: var(--panel); font-size: 12.5px }
+.attach-preview { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; flex: none }
+.attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px }
+.attach-size { color: var(--mute2); font-size: 11px }
+.msg-atts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px }
+.msg-thumb { max-width: 220px; max-height: 160px; border-radius: 6px; border: 1px solid var(--rule) }
+.msg-file { display: inline-flex; gap: 5px; align-items: center; font-size: 12.5px; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 999px }
 .msgs { overflow: auto; display: grid; gap: 8px; align-content: start; padding: 4px 2px 12px }
 .msg { max-width: 78%; padding: 9px 13px; border-radius: var(--r-md); font-size: 14px; white-space: pre-wrap }
 .msg.user { justify-self: end; background: var(--strong); color: var(--strong-ink); border-bottom-right-radius: var(--r-xs) }
@@ -554,7 +568,7 @@ details summary { cursor: pointer; color: var(--mute) }
 
 /* ---- print: a plain ledger printout (spec 105) */
 @media print {
-  .side, .tabbar, .top .btn, .top .searchbox, .triage, .toolbar, .stage-tools, .stage-pages, .toasts, .drawer, .offline, .no-print, [data-no-print] { display: none !important }
+  .side, .tabbar, .top .btn, .top .searchbox, .triage, .toolbar, .stage-tools, .stage-pages, .toasts, .drawer, .offline, .demo-banner, .no-print, [data-no-print] { display: none !important }
   .shell { display: block } body { background: #fff !important; color: #000 !important; font-size: 10pt !important }
   .top { position: static; backdrop-filter: none; background: #fff }
   .panel, .band { box-shadow: none; border-color: #ccc; background: #fff; color: #000 }

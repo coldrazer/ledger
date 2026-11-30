@@ -651,12 +651,12 @@ function Data() {
       {ret && <div className="row small">Due now: {ret.entries} lines, {ret.files} files, {ret.raw_extractions} raw responses.
         <button className="btn sm" disabled={!ret.entries && !ret.files && !ret.raw_extractions} onClick={async () => { if (await confirm({ title: "Remove them now?", body: "This can't be undone; backups still have them.", ok: "Remove", danger: true })) { await api("/api/retention/apply", { json: {} }); refetchRet(); toast("Done."); } }}>Remove now</button></div>}
     </Card>
-    <Card title="Sample data">
+    {st?.demo && <Card title="Sample data">
       <div className="row">
         <button className="btn sm" onClick={async () => { try { const r = await api<any>("/api/sample/load", { json: {} }); refreshLedger(); go(`/p/${r.project_id}`); } catch (e) { errorToast(e); } }}>Load the sample trip</button>
         <button className="btn ghost sm" onClick={async () => { try { await api("/api/sample/clear", { json: {} }); refreshLedger(); toast("Sample removed."); } catch (e) { errorToast(e); } }}>Remove it</button>
       </div>
-    </Card>
+    </Card>}
     {!st?.hosted && <Card title="Start over" desc="The database moves to the backups folder and a fresh one is made. Your files stay in the vault.">
       <div><button className="btn danger sm" onClick={async () => {
         const t = await prompt({ title: "Start over?", body: "Type DELETE EVERYTHING to confirm.", input: { label: "Confirmation", required: true }, ok: "Start over", danger: true });

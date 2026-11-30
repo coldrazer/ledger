@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  Bot, Camera, CheckCircle2, FileCheck2, ImagePlus, Link2Off, Send, ShieldCheck, Sparkles, Trash2, Upload, Wand2, XCircle,
+  Bot, Camera, CheckCircle2, FileCheck2, FileText, ImagePlus, Link2Off, Paperclip, Send, ShieldCheck, Sparkles, Trash2, Upload, Wand2, X, XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
@@ -170,6 +170,16 @@ export function Verify() {
   );
 }
 
+const ATTACH_EXT = [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".pdf", ".txt", ".csv", ".eml", ".html", ".htm", ".zip"];
+const ATTACH_MAX = 25 * 1024 * 1024;
+const ATTACH_ACCEPT = ATTACH_EXT.join(",");
+
+type PendingAtt = { file: File; preview?: string; id?: string; mime?: string; name: string; size: number };
+
+function extOf(name: string) { const i = name.lastIndexOf("."); return i >= 0 ? name.slice(i).toLowerCase() : ""; }
+function isImageName(n: string) { return [".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"].includes(extOf(n)); }
+function fmtBytes(n: number) { return n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
+
 // ------------------------------------------------------------------------------------------------ AI pilot
 /** Talk to the ledger (spec item 98): the AI uses the same actions you do, and asks before changing anything. */
 export function Pilot() {
@@ -181,15 +191,58 @@ export function Pilot() {
   const [local, setLocal] = useState<any>(null);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<PendingAtt[]>([]);
+  const [drag, setDrag] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const end = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const view = local && local.conversation_id === cid ? local : convo;
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [view?.transcript?.length, busy]);
-  const send = async (msg = text) => {
-    if (!msg.trim() || busy) return;
-    setBusy(true); setText("");
-    setLocal({ conversation_id: cid, transcript: [...(view?.transcript || []), { role: "user", text: msg }], pending: null });
+  useEffect(() => () => { pending.forEach(p => p.preview && URL.revokeObjectURL(p.preview)); }, [pending]);
+  const addFiles = (list: FileList | File[] | null) => {
+    if (!list) return;
+    const arr = Array.from(list);
+    for (const f of arr) {
+      const ext = extOf(f.name);
+      if (!ATTACH_EXT.includes(ext)) { toast(`${f.name}: type ${ext || "(none)"} isn't accepted.`, { tone: "bad" }); continue; }
+      if (f.size > ATTACH_MAX) { toast(`${f.name}: over 25 MB.`, { tone: "bad" }); continue; }
+      if (f.size === 0) { toast(`${f.name}: file is empty.`, { tone: "bad" }); continue; }
+      setPending(prev => {
+        if (prev.length + arr.length > 5) { toast("Attach at most 5 files per message.", { tone: "bad" }); return prev; }
+        const preview = isImageName(f.name) ? URL.createObjectURL(f) : undefined;
+        return [...prev, { file: f, preview, name: f.name, size: f.size, mime: f.type || undefined }];
+      });
+    }
+  };
+  const removePending = (idx: number) => setPending(prev => {
+    const p = prev[idx]; if (p?.preview) URL.revokeObjectURL(p.preview);
+    return prev.filter((_, i) => i !== idx);
+  });
+  const uploadPending = async (): Promise<{ id: string; name: string; mime?: string }[]> => {
+    if (!pending.length) return [];
+    setUploading(true);
     try {
-      const r = await api<any>("/api/ai/chat", { json: { message: msg, conversation_id: cid } });
+      const out: { id: string; name: string; mime?: string }[] = [];
+      for (const p of pending) {
+        const form = new FormData();
+        form.append("file", p.file, p.name);
+        const r = await api<any>("/api/ai/attachments", { form });
+        out.push({ id: r.id, name: r.name, mime: r.mime });
+      }
+      setPending(prev => { prev.forEach(p => p.preview && URL.revokeObjectURL(p.preview)); return []; });
+      return out;
+    } finally { setUploading(false); }
+  };
+  const send = async (msg = text) => {
+    const clean = msg.trim();
+    if (busy || uploading) return;
+    if (!clean && !pending.length) return;
+    setBusy(true); setText("");
+    let atts: { id: string; name: string; mime?: string }[] = [];
+    try {
+      if (pending.length) atts = await uploadPending();
+      setLocal({ conversation_id: cid, transcript: [...(view?.transcript || []), { role: "user", text: clean || (atts.length ? `Attached ${atts.length} file(s)` : ""), attachments: atts.length ? atts : undefined }], pending: null });
+      const r = await api<any>("/api/ai/chat", { json: { message: clean, conversation_id: cid, attachments: atts } });
       setLocal(r); if (r.conversation_id !== cid) set({ c: r.conversation_id });
       refreshLedger(); queryClient.invalidateQueries({ queryKey: ["convos"] });
     } catch (e) { errorToast(e); setLocal(null); } finally { setBusy(false); }
@@ -207,25 +260,38 @@ export function Pilot() {
         <div className="panel empty"><Bot className="big" /><h3>{st?.ai.configured ? "AI control is off" : "Add a Gemini API key first"}</h3><p style={{ maxWidth: 520, margin: 0 }}>With AI control on, you can ask in plain words — “split the hotel bill 70/30 business” — and the AI does it with the same actions you have. It asks before any change in Assist mode, and before anything final in Pilot mode. It can never approve, return or pay.</p><Link className="btn strong" href="/settings/ai">Open AI settings</Link></div>
       ) : (
         <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 240px", gap: 18 }}>
-          <section className="chat panel">
+          <section className={`chat panel ${drag ? "chat-drag" : ""}`} onDragEnter={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={(e) => { e.preventDefault(); setDrag(false); }} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDrop={(e) => { e.preventDefault(); setDrag(false); addFiles(e.dataTransfer?.files || null); }} onPaste={(e) => { const files = e.clipboardData?.files; if (files?.length) { e.preventDefault(); addFiles(files); } }}>
+            <input ref={fileRef} type="file" multiple accept={ATTACH_ACCEPT} hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
             <div className="msgs" aria-live="polite">
-              {!view?.transcript?.length && <div className="stack"><p className="muted">Ask about your receipts or tell it what to do. Mode: <b>{st?.ai.control === "pilot" ? "Pilot — routine changes happen, final ones ask first" : "Assist — every change asks first"}</b>.</p>
+              {!view?.transcript?.length && <div className="stack"><p className="muted">Ask about your receipts or tell it what to do. Attach a receipt with the paperclip — the AI will read it and can file it. Mode: <b>{st?.ai.control === "pilot" ? "Pilot — routine changes happen, final ones ask first" : "Assist — every change asks first"}</b>.</p>
                 <div className="row">{ideas.map((i) => <button key={i} className="chip" onClick={() => send(i)}>{i}</button>)}</div></div>}
               {view?.transcript?.map((m: any, i: number) => m.role === "action" ? (
                 <div key={i} className="msg action">{m.ok ? <CheckCircle2 size={14} color="var(--ok)" /> : <XCircle size={14} color="var(--bad)" />}{m.text}{m.error ? ` — ${m.error}` : ""}</div>
-              ) : m.role === "pending" ? null : <div key={i} className={`msg ${m.role}`} style={m.interim ? { opacity: .75 } : undefined}>{m.text}</div>)}
+              ) : m.role === "pending" ? null : <div key={i} className={`msg ${m.role}`} style={m.interim ? { opacity: .75 } : undefined}>{m.text || ""}{m.attachments?.length ? <span className="msg-atts">{m.attachments.map((a: any, j: number) => isImageName(a.name || "") ? <img key={j} src={`/api/ai/attachments/${a.id}`} alt={a.name} className="msg-thumb" /> : <span key={j} className="msg-file"><FileText size={13} /> {a.name}</span>)}</span> : null}</div>)}
               {view?.pending && (
                 <div className="pending" role="alertdialog" aria-label="Confirm">
                   <b>The AI wants to: {view.pending.summary}</b>
                   <div className="row"><button className="btn strong sm" disabled={busy} onClick={() => resolve(true)}>Do it</button><button className="btn sm" disabled={busy} onClick={() => resolve(false)}>Don't</button></div>
                 </div>
               )}
-              {busy && <div className="msg assistant muted">Working…</div>}
+              {busy && <div className="msg assistant muted">{uploading ? "Uploading…" : "Working…"}</div>}
               <div ref={end} />
             </div>
-            <form className="row" onSubmit={(e) => { e.preventDefault(); send(); }}>
-              <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder={view?.pending ? "Answer the question above first" : "Ask or tell the ledger…"} disabled={!!view?.pending} aria-label="Message" />
-              <button className="btn strong" disabled={busy || !text.trim() || !!view?.pending}><Send /> Send</button>
+            {pending.length > 0 && (
+              <div className="attach-bar" aria-label="Attached files">
+                {pending.map((p, i) => (
+                  <span key={i} className="attach-chip" title={`${p.name} (${fmtBytes(p.size)})`}>
+                    {p.preview ? <img src={p.preview} alt="" className="attach-preview" /> : <FileText size={14} />}
+                    <span className="attach-name">{p.name}</span><span className="attach-size">{fmtBytes(p.size)}</span>
+                    <button type="button" className="btn ghost icon sm" aria-label={`Remove ${p.name}`} onClick={() => removePending(i)}><X size={13} /></button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <form className="chat-form" onSubmit={(e) => { e.preventDefault(); send(); }}>
+              <button type="button" className="btn icon" aria-label="Attach a file" title="Attach a receipt — JPG, PNG, PDF, TXT, CSV, EML, HTML or ZIP up to 25 MB" disabled={busy || uploading || !!view?.pending} onClick={() => fileRef.current?.click()}><Paperclip size={17} /></button>
+              <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder={view?.pending ? "Answer the question above first" : "Ask or tell the ledger…  (or drop/paste a file)"} disabled={!!view?.pending} aria-label="Message" />
+              <button className="btn strong" disabled={busy || uploading || (!text.trim() && !pending.length) || !!view?.pending}><Send /> Send</button>
             </form>
           </section>
           <aside className="stack tight" aria-label="Recent conversations">

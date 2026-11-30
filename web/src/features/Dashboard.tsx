@@ -53,7 +53,7 @@ export function Dashboard() {
           <p style={{ maxWidth: 520, margin: 0 }}>Photos, PDFs, emailed invoices or a ZIP of them all. Each one gets a REC number, is checked for duplicates and{st?.ai.configured ? " read by Gemini," : ""} filed into a folder. Then you verify each line and send the project for review.</p>
           <div className="row" style={{ justifyContent: "center" }}>
             <button className="btn strong" onClick={() => pickFiles("auto")}><Upload /> Choose files</button>
-            <button className="btn" onClick={loadSample}><Sparkles /> Load sample receipts</button>
+            {st?.demo && <button className="btn" onClick={loadSample}><Sparkles /> Load sample receipts</button>}
           </div>
         </section>
       ) : (

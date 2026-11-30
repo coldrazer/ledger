@@ -486,7 +486,8 @@ def state(request: Request):
     users = [{"id": u["id"], "name": u["name"], "has_pin": bool(u["pin_hash"])}
              for u in db.members(c, include_inactive=False)] if onboarded and not ctx and not HOSTED else []
     return {
-        "version": __version__, "onboarded": onboarded, "mode": db.get_setting("mode", c), "hosted": HOSTED,
+        "version": __version__, "onboarded": onboarded, "demo": bool(db.get_setting("demo_mode", c)),
+        "mode": db.get_setting("mode", c), "hosted": HOSTED,
         "org_name": db.get_setting("org_name", c), "home_currency": db.get_setting("home_currency", c),
         "user": db.public_user(ctx.user) if ctx else None, "needs_login": onboarded and not ctx, "users": users,
         "local": bool(_is_local(request)), "theme": db.get_setting("theme", c),
@@ -777,13 +778,20 @@ def onboarding(request: Request, body: dict = Body(...)):
         raise HTTPException(409, "Already set up")
     if not _is_local(request):
         raise HTTPException(403, "Finish setup on the computer running Receipt Ledger.")
-    mode = body.get("mode") if body.get("mode") in ("personal", "business") else "personal"
-    name = (body.get("name") or "").strip()
+    is_demo = bool(body.get("demo"))
+    mode = "personal" if is_demo else (body.get("mode") if body.get("mode") in ("personal", "business") else "personal")
+    name = (body.get("name") or "").strip() or ("Demo User" if is_demo else "")
     if not name:
         raise ledger.LedgerError("Tell us your name.")
-    pin = str(body.get("pin") or "").strip()
+    pin = "" if is_demo else str(body.get("pin") or "").strip()
     if mode == "business" and len(pin) < 4:
         raise ledger.LedgerError("Business mode needs a PIN of at least 4 digits.")
+    fp = body.get("first_project") or body.get("first_claim") or {}
+    first_title = (fp.get("title") or "").strip() if isinstance(fp, dict) else ""
+    if not is_demo and not first_title:
+        raise ledger.LedgerError("Enter a project name.")
+    setup_body = ({**body, "org_name": (body.get("org_name") or "").strip() or "Demo Workspace"}
+                  if is_demo else body)
     with db.tx(c):
         c.execute("DELETE FROM memberships WHERE org_id=?", (db.current_org.get(),))
         oid = db.add_user(name, "owner", body.get("email"), pin or None, c=c)
@@ -791,7 +799,8 @@ def onboarding(request: Request, body: dict = Body(...)):
         if mode == "business" and (rv.get("name") or "").strip():
             rp = str(rv.get("pin") or "").strip()
             db.add_user(rv["name"], "reviewer", rv.get("email"), rp if len(rp) >= 4 else None, c=c)
-        _setup_org(c, body, mode, oid)
+        _setup_org(c, setup_body, mode, oid)
+        db.set_setting("demo_mode", is_demo, c)
     folders = body.get("folders") or [{"key": k, "name": n, "color": col, "keywords": parsing.DEFAULT_KEYWORDS.get(k)}
                                       for k, n, col in parsing.CATEGORY_PRESETS[mode]]
     ledger.save_categories(folders, "setup", c)
@@ -829,20 +838,16 @@ def onboarding(request: Request, body: dict = Body(...)):
             db.set_setting("imap_password", imap["password"], c)
             db.set_setting("imap_enabled", True, c)
     o = db.owner(c)
-    fp = body.get("first_project") or body.get("first_claim") or {}
-    if (fp.get("title") or "").strip():
-        p = projects.create_project(fp["title"], ledger.actor(o), client_name=fp.get("client_name"),
+    if is_demo:
+        from . import sample
+        sample.load(ledger.actor(o))
+    else:
+        p = projects.create_project(first_title, ledger.actor(o), client_name=fp.get("client_name"),
                                     purpose=fp.get("purpose"), submitter_id=o["id"], c=c)
         projects.set_active(p["id"], c)
-    if body.get("sample"):
-        from . import sample
-        try:
-            sample.load(ledger.actor(o))
-        except Exception as e:  # never block setup on demo data
-            log.warning("sample data failed: %s", e)
     with db.tx(c):
         db.set_setting("onboarded", True, c)
-        audit.log(ledger.actor(o), "app.setup", "settings", None, {"mode": mode}, c)
+        audit.log(ledger.actor(o), "app.setup", "settings", None, {"mode": mode, "demo": is_demo}, c)
         token = db.create_session(o["id"], c=c)
     resp = JSONResponse({"ok": True})
     _set_session(resp, token)
@@ -1228,7 +1233,7 @@ def put_folders(body: list = Body(...), ctx: Ctx = Depends(owner_only)):
     return ledger.save_categories(body, ctx.actor)
 
 
-SETTABLE = set(db.DEFAULTS) - {"onboarded", "backup_last", "imap_last_sync"}
+SETTABLE = set(db.DEFAULTS) - {"onboarded", "demo_mode", "backup_last", "imap_last_sync"}
 
 
 @app.get("/api/settings")
@@ -2116,9 +2121,57 @@ def ai_status(ctx: Ctx = Depends(auth)):
             **ai.status()}
 
 
+@app.post("/api/ai/attachments")
+async def ai_attachment(file: UploadFile = File(...), ctx: Ctx = Depends(auth)):
+    """Paperclip upload for AI pilot chat. Same whitelist/size as /api/uploads, stored under vault/ai_attachments."""
+    if agent.mode() not in ("assist", "pilot"):
+        raise HTTPException(403, "AI control is off. Turn it on in Settings → AI.")
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ledger.LedgerError("Files over 25 MB aren't accepted.")
+    from .config import ALLOWED_EXT as _AE
+    name = file.filename or "upload"
+    ext = Path(name).suffix.lower()
+    allowed = set(_AE) | {".zip"}
+    if ext not in allowed:
+        raise ledger.LedgerError(f"{name}: type {ext or '(none)'} isn't accepted. Allowed: {', '.join(sorted(allowed))}.")
+    if not data:
+        raise ledger.LedgerError(f"{name}: file is empty.")
+    att_id = uuid.uuid4().hex[:16]
+    safe = name.replace("/", "_").replace("\\", "_")
+    att_dir = paths.vault / "ai_attachments"
+    att_dir.mkdir(parents=True, exist_ok=True)
+    dest = att_dir / f"{att_id}__{safe}"
+    dest.write_bytes(data)
+    try:
+        os.chmod(dest, 0o600)
+    except OSError:
+        pass
+    import mimetypes
+    mime = file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return {"id": att_id, "name": name, "mime": mime, "size": len(data), "ext": ext}
+
+@app.get("/api/ai/attachments/{att_id}")
+def ai_attachment_get(att_id: str, ctx: Ctx = Depends(auth)):
+    import mimetypes
+    if not att_id or "/" in att_id or ".." in att_id:
+        raise HTTPException(404)
+    att_dir = paths.vault / "ai_attachments"
+    matches = list(att_dir.glob(f"{att_id}__*")) if att_dir.exists() else []
+    if not matches:
+        matches = list(att_dir.glob(f"{att_id}.*")) if att_dir.exists() else []
+    if not matches:
+        raise HTTPException(404, "Attachment not found")
+    p = matches[0]
+    return FileResponse(p, filename=p.name.split("__", 1)[-1] if "__" in p.name else p.name,
+                        media_type=mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+
 @app.post("/api/ai/chat")
 def ai_chat(body: dict = Body(...), ctx: Ctx = Depends(auth)):
-    return agent.chat(body.get("message") or "", ctx.user, body.get("conversation_id"), via=ctx.via or "ai")
+    atts = body.get("attachments") or []
+    if len(atts) > 5:
+        raise ledger.LedgerError("Attach at most 5 files per message.")
+    return agent.chat(body.get("message") or "", ctx.user, body.get("conversation_id"), attachments=atts, via=ctx.via or "ai")
 
 
 @app.post("/api/ai/resolve")

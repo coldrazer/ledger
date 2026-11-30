@@ -137,3 +137,19 @@ def test_trace_export_complete_or_refuses(tmp_path, monkeypatch, app_db, ember_a
     settled = [r for r in rows if r["status"] == "settled"]
     assert sum(int(r["cost_micros"]) for r in settled) == total
     assert settled[-1]["running_total_micros"] if "running_total_micros" in settled[-1] else True
+
+
+def test_saved_ember_key_beats_env_override(monkeypatch, app_db):
+    monkeypatch.setenv("MODEL_API_KEY", "stale-env-key-1234")
+    with db.tx(app_db):
+        db.set_setting("ai_ember_key", "", app_db)
+    assert db.secret("ai_ember_key", app_db) == "stale-env-key-1234"
+    assert db.all_settings(app_db)["ai_ember_key"]["from_env"] is True
+
+    with db.tx(app_db):
+        db.set_setting("ai_ember_key", "saved-new-key", app_db)
+    assert db.secret("ai_ember_key", app_db) == "saved-new-key"
+    info = db.all_settings(app_db)["ai_ember_key"]
+    assert info["set"] is True
+    assert info["hint"] == "…-key"
+    assert info["from_env"] is False

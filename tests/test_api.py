@@ -315,3 +315,52 @@ def test_security_headers_and_upload_limit(client, monkeypatch):
     assert client.post("/api/uploads", headers=H, files={"file": ("a.jpg", make_image("x"), "image/jpeg")}
                        ).status_code == 429
     assert client.get("/healthz").json()["ok"] and client.get("/readyz").json()["schema"] == migrate.latest()
+
+
+def test_onboarding_requires_project_and_has_no_sample(client):
+    r1 = client.post("/api/onboarding", json={"mode": "personal", "name": "Lennie"}, headers=H)
+    assert r1.status_code == 400
+    assert not client.get("/api/state").json()["onboarded"]
+
+    r2 = client.post("/api/onboarding", json={
+        "mode": "personal",
+        "name": "Lennie",
+        "first_project": {"title": "   "},
+    }, headers=H)
+    assert r2.status_code == 400
+    assert not client.get("/api/state").json()["onboarded"]
+
+    r3 = client.post("/api/onboarding", json={
+        "mode": "personal",
+        "name": "Lennie",
+        "first_project": {"title": "Q4 Travel"},
+        "sample": True,
+    }, headers=H)
+    assert r3.status_code == 200, r3.text
+    st = client.get("/api/state").json()
+    assert st["onboarded"] is True and st["demo"] is False
+    projs = client.get("/api/projects").json()
+    assert len(projs) == 1
+    assert projs[0]["title"] == "Q4 Travel"
+
+
+def test_onboarding_demo_mode_with_real_key(client):
+    r = client.post("/api/onboarding", json={
+        "demo": True,
+        "ai_provider": "ember",
+        "ai_ember_key": "real-demo-key-9999",
+        "ai_control": "assist",
+    }, headers=H)
+    assert r.status_code == 200, r.text
+    st = client.get("/api/state").json()
+    assert st["onboarded"] is True
+    assert st["demo"] is True
+    assert st["mode"] == "personal"
+    assert st["ai"]["configured"] is True
+    assert st["ai"]["provider"] == "ember"
+    s = client.get("/api/settings").json()
+    assert s["ai_ember_key"]["set"] is True
+    assert s["ai_ember_key"]["hint"] == "…9999"
+    projs = client.get("/api/projects").json()
+    assert len(projs) == 1
+    assert projs[0]["count"] >= 10

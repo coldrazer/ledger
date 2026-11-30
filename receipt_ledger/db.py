@@ -405,6 +405,7 @@ DEFAULTS = {
     "backup_auto": True,
     "backup_keep": 14,
     "backup_last": None,
+    "demo_mode": False,
     "theme": "glass",
     "meta_app_id": "",
     "meta_app_secret": "",
@@ -473,7 +474,7 @@ def env_override(key):
 
 
 def secret(key, c=None):
-    return env_override(key) or get_setting(key, c)
+    return get_setting(key, c) or env_override(key)
 
 
 def set_setting(key, value, c=None):
@@ -491,8 +492,10 @@ def all_settings(c=None):
     stored = {r["key"]: json.loads(r["value"]) for r in c.execute("SELECT key, value FROM settings")}
     out = {k: stored.get(k, json.loads(json.dumps(v))) for k, v in DEFAULTS.items()}
     for k in SECRET_KEYS:
-        v = secret(k, c)
-        out[k] = {"set": bool(v), "hint": ("…" + v[-4:]) if v else "", "from_env": bool(env_override(k))}
+        saved = get_setting(k, c)
+        env_v = env_override(k)
+        v = saved or env_v
+        out[k] = {"set": bool(v), "hint": ("…" + v[-4:]) if v else "", "from_env": bool(not saved and env_v)}
     return out
 
 

@@ -104,9 +104,8 @@ def test_first_run_to_paid_packet(site, browser, tmp_path):
     page.get_by_role("button", name="Check connection").click()
     page.get_by_text("Connected. Reading with").wait_for()
     page.get_by_role("button", name="Continue").click()
-    page.get_by_label("First project (optional)").fill("Portland onsite")
+    page.get_by_label("Project name").fill("Portland onsite")
     page.get_by_label("Client").fill("Northwind Studio")
-    page.get_by_text("Add a sample trip").click()   # untick: start empty
     shot("02-wizard-last")
     page.get_by_role("button", name="Open my ledger").click()
     page.get_by_role("heading", name="Dashboard").wait_for()

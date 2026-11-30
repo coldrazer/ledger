@@ -6,9 +6,9 @@ import { queryClient, useAppState } from "../lib/queries";
 import { errorToast, useUI } from "../lib/store";
 import { Logo } from "./Shell";
 
-type Mode = "personal" | "business";
+type Mode = "personal" | "business" | "demo";
 
-/** First run (spec items 94-96): two hero cards, then only the questions that mode needs. */
+/** First run (spec items 94-96): two real-product hero cards + separate demo mode, then only the steps that mode needs. */
 export function Onboarding() {
   const { data: st } = useAppState();
   const setTheme = useUI((s) => s.setTheme);
@@ -23,14 +23,30 @@ export function Onboarding() {
     ai_provider: "ember", ai_ember_key: "", ai_ember_base_url: "https://api.meta.ai/v1", ai_model_ember: "muse-ember-1.0",
     ai_key: "", ai_control: "assist", ai_auto_read: true, ai_auto_embed: false, ai_no_store: true, ai_daily_page_cap: 500, ai_confidence: 0.9,
     date_format: "MM/DD/YYYY", rec_prefix: "REC-", require_memo: false, fx_auto: true, split_detect: true, watch_enabled: true,
-    first_title: "", first_client: "", sample: true, watch_folder: st?.inbox_default || "",
+    first_title: "", first_client: "", watch_folder: st?.inbox_default || "",
   });
   const up = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setF({ ...f, [k]: e.target.type === "checkbox" ? (e.target as HTMLInputElement).checked : e.target.type === "number" ? Number(e.target.value) : e.target.value });
-  const steps = 4;
-  const canNext = step === 0 ? !!mode : step === 1 ? !!f.name.trim() && (mode === "personal" || f.pin.length >= 4) : true;
+  const isDemo = mode === "demo";
+  const steps = isDemo ? 2 : 4;
+  const canNext = step === 0 ? !!mode : isDemo ? true : step === 1 ? !!f.name.trim() && (mode === "personal" || f.pin.length >= 4) : true;
   const isEmber = f.ai_provider === "ember";
   const activeKey = isEmber ? f.ai_ember_key : f.ai_key;
+
+  const aiPayload = () => ({
+    ai_provider: f.ai_provider,
+    ai_ember_key: isEmber ? (f.ai_ember_key || null) : null,
+    ai_ember_base_url: isEmber ? f.ai_ember_base_url : null,
+    ai_model_ember: isEmber ? selected : null,
+    ai_key: !isEmber ? (f.ai_key || null) : null,
+    ai_control: activeKey ? f.ai_control : "off",
+    ai_model_read: !isEmber ? key.models?.read : null,
+    ai_model_pilot: !isEmber ? key.models?.pilot : null,
+    ai_model_embed: !isEmber ? key.models?.embed : null,
+    ai_auto_read: f.ai_auto_read,
+    ai_auto_embed: !isEmber && f.ai_auto_embed,
+    ai_no_store: f.ai_no_store,
+  });
 
   const testKey = async () => {
     setKey({ state: "testing" });
@@ -43,29 +59,86 @@ export function Onboarding() {
     }
     catch (e: any) { setKey({ state: "bad", msg: e.message }); }
   };
-  const finish = async () => {
+  const finishDemo = async () => {
     setBusy(true);
     try {
       await api("/api/onboarding", {
         json: {
-          mode, name: f.name, email: f.email || null, org_name: f.org_name || (mode === "personal" ? `${f.name.split(" ")[0]}'s expenses` : ""),
-          home_currency: f.home_currency.toUpperCase(), pin: f.pin || null,
-          reviewer: mode === "business" && f.reviewer_name ? { name: f.reviewer_name, email: f.reviewer_email || null, pin: f.reviewer_pin || null } : null,
-          ai_provider: f.ai_provider, ai_ember_key: isEmber ? (f.ai_ember_key || null) : null,
-          ai_ember_base_url: isEmber ? f.ai_ember_base_url : null, ai_model_ember: isEmber ? selected : null,
-          ai_key: !isEmber ? (f.ai_key || null) : null, ai_control: activeKey ? f.ai_control : "off",
-          ai_model_read: !isEmber ? key.models?.read : null, ai_model_pilot: !isEmber ? key.models?.pilot : null, ai_model_embed: !isEmber ? key.models?.embed : null,
-          ai_auto_read: f.ai_auto_read, ai_auto_embed: !isEmber && f.ai_auto_embed, ai_no_store: f.ai_no_store,
-          ai_daily_page_cap: f.ai_daily_page_cap, ai_confidence: f.ai_confidence,
-          date_format: f.date_format, rec_prefix: f.rec_prefix, require_memo: f.require_memo,
-          fx_auto: f.fx_auto, split_detect: f.split_detect, watch_enabled: f.watch_enabled,
-          first_project: f.first_title ? { title: f.first_title, client_name: f.first_client || null } : null,
-          sample: f.sample, theme, watch_folder: f.watch_enabled ? (f.watch_folder || null) : null,
+          demo: true, mode: "personal", name: "Demo User", org_name: "Demo Workspace", home_currency: "USD",
+          ...aiPayload(),
+          theme,
         },
       });
       await queryClient.invalidateQueries();
     } catch (e) { errorToast(e); } finally { setBusy(false); }
   };
+  const finish = async () => {
+    const projectTitle = f.first_title.trim();
+    if (!projectTitle) return;
+    setBusy(true);
+    try {
+      await api("/api/onboarding", {
+        json: {
+          demo: false, mode, name: f.name, email: f.email || null, org_name: f.org_name || (mode === "personal" ? `${f.name.split(" ")[0]}'s expenses` : ""),
+          home_currency: f.home_currency.toUpperCase(), pin: f.pin || null,
+          reviewer: mode === "business" && f.reviewer_name ? { name: f.reviewer_name, email: f.reviewer_email || null, pin: f.reviewer_pin || null } : null,
+          ...aiPayload(),
+          ai_daily_page_cap: f.ai_daily_page_cap, ai_confidence: f.ai_confidence,
+          date_format: f.date_format, rec_prefix: f.rec_prefix, require_memo: f.require_memo,
+          fx_auto: f.fx_auto, split_detect: f.split_detect, watch_enabled: f.watch_enabled,
+          first_project: { title: projectTitle, client_name: f.first_client.trim() || null },
+          theme, watch_folder: f.watch_enabled ? (f.watch_folder || null) : null,
+        },
+      });
+      await queryClient.invalidateQueries();
+    } catch (e) { errorToast(e); } finally { setBusy(false); }
+  };
+
+  const aiFields = (
+    <>
+      <label className="field"><span>AI provider</span>
+        <select value={f.ai_provider} onChange={up("ai_provider") as any}>
+          <option value="ember">Muse Ember — Meta Model API</option>
+          <option value="gemini">Gemini — Google</option>
+        </select></label>
+      {isEmber ? <>
+        <label className="field"><span>Meta API key</span>
+          <input type="password" value={f.ai_ember_key} onChange={up("ai_ember_key")} placeholder="Paste your Meta Model API key" autoComplete="off" aria-label="Meta API key" /></label>
+        <label className="field"><span>Base URL</span>
+          <input value={f.ai_ember_base_url} onChange={up("ai_ember_base_url")} aria-label="Meta base URL" /></label>
+      </> : <label className="field"><span>Gemini API key</span>
+        <input type="password" value={f.ai_key} onChange={up("ai_key")} placeholder="Paste your Gemini API key" autoComplete="off" aria-label="Gemini API key" /></label>}
+      <div className="row">
+        <button className="btn" disabled={!activeKey || key.state === "testing"} onClick={testKey}>
+          {key.state === "testing" ? <Loader2 className="spin" /> : <KeyRound />} Check connection
+        </button>
+        <span role="status" aria-label={key.state === "ok" ? "Connected" : key.state === "bad" ? "Connection failed" : "Not checked"}
+          title={key.state === "ok" ? key.msg : key.state === "bad" ? key.msg : "Not checked yet"}
+          style={{ width: 12, height: 12, borderRadius: "50%", display: "inline-block",
+            background: key.state === "ok" ? "#22c55e" : key.state === "bad" ? "#ef4444" : key.state === "testing" ? "#f59e0b" : "#9ca3af",
+            boxShadow: key.state === "ok" ? "0 0 8px #22c55e" : "none" }} />
+        <span className="small">{key.state === "ok" ? key.msg : key.state === "bad" ? "Check failed" : key.state === "testing" ? "Checking…" : "Not connected yet"}</span>
+      </div>
+      {key.msg && <div className={`callout ${key.state === "ok" ? "ok" : "bad"}`}>{key.state === "ok" ? <Check /> : null}<span>{key.msg}</span></div>}
+      {key.models && ((key.models.models || key.models.generate_models || []).length > 0) && (
+        <label className="field"><span>{isEmber ? "Model" : "Models (reading / pilot)"}</span>
+          <select value={selected} onChange={(e) => setSelected(e.target.value)}>
+            {(key.models.models || key.models.generate_models || []).map((m: string) => <option key={m} value={m}>{m}</option>)}
+          </select></label>)}
+      {activeKey && <div className="stack">
+        <label className="field"><span>Let the AI…</span>
+          <select value={f.ai_control} onChange={up("ai_control")}>
+            <option value="off">Only read receipts</option>
+            <option value="assist">Read receipts and answer questions; ask before every change</option>
+            <option value="pilot">Also make routine changes itself; still asks before anything final</option>
+          </select></label>
+        <label className="row small"><input type="checkbox" checked={f.ai_auto_read} onChange={up("ai_auto_read")} /> Read new receipts automatically</label>
+        <label className="row small"><input type="checkbox" checked={f.ai_no_store} onChange={up("ai_no_store")} />{isEmber ? " Keep prompts only as hashes (no prompt storage)" : " Ask Google not to keep the documents"}</label>
+        {!isEmber && <label className="row small"><input type="checkbox" checked={f.ai_auto_embed} onChange={up("ai_auto_embed")} /> Index lines for search by meaning</label>}
+        {isEmber && <p className="tiny muted" style={{ margin: 0 }}>Search by meaning is off on Ember — the Meta catalog has no embedding model. Ember spend is braked by a $10 governor in Settings.</p>}
+      </div>}
+    </>
+  );
 
   return (
     <div className="welcome">
@@ -86,10 +159,32 @@ export function Onboarding() {
                 <ul><li>Submitters and reviewers with PINs</li><li>Spending rules and a hard review gate</li><li>Approvals lock the packet for payment</li></ul>
               </button>
             </div>
+            <button type="button" className="demo-cta" onClick={() => { setMode("demo"); setStep(1); }}>
+              <Sparkles size={22} aria-hidden />
+              <span className="grow">
+                <strong style={{ display: "block", fontSize: 15 }}>Demo mode</strong>
+                <span className="small" style={{ opacity: .82 }}>Explore with sample receipts — add a real API key to test live AI reading &amp; pilot</span>
+              </span>
+              <ArrowRight size={18} aria-hidden />
+            </button>
             <p className="small" style={{ opacity: .75, margin: 0 }}>Everything stays on this computer. You can change any of this later in Settings.</p>
           </motion.div>
         )}
-        {step === 1 && (
+        {isDemo && step === 1 && (
+          <div className="panel stack">
+            <h2>Try Demo Mode</h2>
+            <p className="small muted" style={{ margin: 0 }}>Starts with sample receipts so you can explore right away. Paste a real Muse Ember or Gemini API key below to test live AI reading and pilot, or launch without a key.</p>
+            {aiFields}
+            <div className="field"><span>Look</span>
+              <div className="row">
+                <button type="button" className="chip" aria-pressed={theme === "glass"} onClick={() => setTheme("glass")}>Glass — green with glass folders</button>
+                <button type="button" className="chip" aria-pressed={theme === "editorial"} onClick={() => setTheme("editorial")}>Editorial — paper and ink</button>
+              </div>
+            </div>
+            <p className="tiny muted" style={{ margin: 0 }}>Keys stay in your system keychain. You can exit demo mode and start a real ledger any time from the top banner or Settings.</p>
+          </div>
+        )}
+        {!isDemo && step === 1 && (
           <div className="panel stack">
             <h2>{mode === "business" ? "Your team" : "About you"}</h2>
             <div className="grid2">
@@ -110,59 +205,19 @@ export function Onboarding() {
             </>}
           </div>
         )}
-        {step === 2 && (
+        {!isDemo && step === 2 && (
           <div className="panel stack">
             <h2>Connect the AI (optional)</h2>
             <p className="small muted" style={{ margin: 0 }}>Pick a provider, paste your key, then Check. The green light confirms you're connected and the model picker fills from your account.</p>
-            <label className="field"><span>AI provider</span>
-              <select value={f.ai_provider} onChange={up("ai_provider") as any}>
-                <option value="ember">Muse Ember — Meta Model API</option>
-                <option value="gemini">Gemini — Google</option>
-              </select></label>
-            {isEmber ? <>
-              <label className="field"><span>Meta API key</span>
-                <input type="password" value={f.ai_ember_key} onChange={up("ai_ember_key")} placeholder="Paste your Meta Model API key" autoComplete="off" aria-label="Meta API key" /></label>
-              <label className="field"><span>Base URL</span>
-                <input value={f.ai_ember_base_url} onChange={up("ai_ember_base_url")} aria-label="Meta base URL" /></label>
-            </> : <label className="field"><span>Gemini API key</span>
-              <input type="password" value={f.ai_key} onChange={up("ai_key")} placeholder="Paste your Gemini API key" autoComplete="off" aria-label="Gemini API key" /></label>}
-            <div className="row">
-              <button className="btn" disabled={!activeKey || key.state === "testing"} onClick={testKey}>
-                {key.state === "testing" ? <Loader2 className="spin" /> : <KeyRound />} Check connection
-              </button>
-              <span role="status" aria-label={key.state === "ok" ? "Connected" : key.state === "bad" ? "Connection failed" : "Not checked"}
-                title={key.state === "ok" ? key.msg : key.state === "bad" ? key.msg : "Not checked yet"}
-                style={{ width: 12, height: 12, borderRadius: "50%", display: "inline-block",
-                  background: key.state === "ok" ? "#22c55e" : key.state === "bad" ? "#ef4444" : key.state === "testing" ? "#f59e0b" : "#9ca3af",
-                  boxShadow: key.state === "ok" ? "0 0 8px #22c55e" : "none" }} />
-              <span className="small">{key.state === "ok" ? key.msg : key.state === "bad" ? "Check failed" : key.state === "testing" ? "Checking…" : "Not connected yet"}</span>
-            </div>
-            {key.msg && <div className={`callout ${key.state === "ok" ? "ok" : "bad"}`}>{key.state === "ok" ? <Check /> : null}<span>{key.msg}</span></div>}
-            {key.models && ((key.models.models || key.models.generate_models || []).length > 0) && (
-              <label className="field"><span>{isEmber ? "Model" : "Models (reading / pilot)"}</span>
-                <select value={selected} onChange={(e) => setSelected(e.target.value)}>
-                  {(key.models.models || key.models.generate_models || []).map((m: string) => <option key={m} value={m}>{m}</option>)}
-                </select></label>)}
-            {activeKey && <div className="stack">
-              <label className="field"><span>Let the AI…</span>
-                <select value={f.ai_control} onChange={up("ai_control")}>
-                  <option value="off">Only read receipts</option>
-                  <option value="assist">Read receipts and answer questions; ask before every change</option>
-                  <option value="pilot">Also make routine changes itself; still asks before anything final</option>
-                </select></label>
-              <label className="row small"><input type="checkbox" checked={f.ai_auto_read} onChange={up("ai_auto_read")} /> Read new receipts automatically</label>
-              <label className="row small"><input type="checkbox" checked={f.ai_no_store} onChange={up("ai_no_store")} />{isEmber ? " Keep prompts only as hashes (no prompt storage)" : " Ask Google not to keep the documents"}</label>
-              {!isEmber && <label className="row small"><input type="checkbox" checked={f.ai_auto_embed} onChange={up("ai_auto_embed")} /> Index lines for search by meaning</label>}
-              {isEmber && <p className="tiny muted" style={{ margin: 0 }}>Search by meaning is off on Ember — the Meta catalog has no embedding model. Ember spend is braked by a $10 governor in Settings.</p>}
-            </div>}
+            {aiFields}
             <p className="tiny muted" style={{ margin: 0 }}>Keys stay in your system keychain. The AI never approves, returns or pays a project.</p>
           </div>
         )}
-        {step === 3 && (
+        {!isDemo && step === 3 && (
           <div className="panel stack">
             <h2>Workspace & reading settings</h2>
             <div className="grid2">
-              <label className="field"><span>First project (optional)</span><input value={f.first_title} onChange={up("first_title")} placeholder="Client onsite, Portland" /></label>
+              <label className="field"><span>Project name</span><input autoFocus required value={f.first_title} onChange={up("first_title")} placeholder="Enter a project name" /></label>
               <label className="field"><span>Client</span><input value={f.first_client} onChange={up("first_client")} /></label>
               <label className="field"><span>Date format</span>
                 <select value={f.date_format} onChange={up("date_format")}>
@@ -178,7 +233,6 @@ export function Onboarding() {
               <label className="row small"><input type="checkbox" checked={f.split_detect} onChange={up("split_detect")} /> Spot several receipts in one file</label>
               <label className="row small"><input type="checkbox" checked={f.fx_auto} onChange={up("fx_auto")} /> Fill exchange rates automatically</label>
               <label className="row small"><input type="checkbox" checked={f.require_memo} onChange={up("require_memo")} /> Every line needs a business purpose</label>
-              <label className="row small"><input type="checkbox" checked={f.sample} onChange={up("sample")} /> Add a sample trip to explore (clear it any time)</label>
             </div>
             <div className="field"><span>Look</span>
               <div className="row">
@@ -190,9 +244,14 @@ export function Onboarding() {
         )}
         {step > 0 && (
           <div className="row between">
-            <button className="btn ghost" style={{ color: "inherit" }} onClick={() => setStep(step - 1)}><ArrowLeft /> Back</button>
-            {step < steps - 1 ? <button className="btn pri" disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ArrowRight /></button>
-              : <button className="btn pri" disabled={busy} onClick={finish}>{busy ? <Loader2 className="spin" /> : <Sparkles />} Open my ledger</button>}
+            <button className="btn ghost" style={{ color: "inherit" }} onClick={() => { if (isDemo) { setMode(null); setStep(0); } else setStep(step - 1); }}><ArrowLeft /> Back</button>
+            {isDemo ? (
+              <button className="btn pri" disabled={busy} onClick={finishDemo}>{busy ? <Loader2 className="spin" /> : <Sparkles />} Launch demo</button>
+            ) : step < steps - 1 ? (
+              <button className="btn pri" disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ArrowRight /></button>
+            ) : (
+              <button className="btn pri" disabled={busy || !f.first_title.trim()} onClick={finish}>{busy ? <Loader2 className="spin" /> : <Sparkles />} Open my ledger</button>
+            )}
           </div>
         )}
       </div>

@@ -1,8 +1,11 @@
 """AI control. The provider model (Gemini or Muse Ember) operates Receipt Ledger through the same
 functions the app uses, under three permission levels: off, assist (asks before every change) and
 pilot (acts, but asks before anything destructive or final). No AI can approve or return a project."""
+import base64
+import mimetypes
 import json
 import secrets
+from pathlib import Path
 
 from . import ai, db, importers, ledger, money, packet, projects, provider, reconcile, splitter
 
@@ -207,6 +210,34 @@ def _import(ctx):
     return importers.run_all(ctx["actor"])
 
 
+@tool("file_attachment", "write", "Import a file the user attached in chat as a receipt line into the ledger (active project or inbox). Use it when the user attaches a receipt image/PDF to the chat and asks to file it, or when you have read an attachment and it belongs in the ledger.",
+      {"attachment_id": STR, "project_id": {"type": ["integer", "string", "null"], "description": "Target project id, 'inbox' for unfiled, or null for active project"}}, ["attachment_id"])
+def _file_attachment(ctx, attachment_id, project_id=None):
+    from .config import paths as _paths
+    att_dir = _paths.vault / "ai_attachments"
+    allowed = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif", ".pdf", ".txt", ".csv", ".eml", ".html", ".htm", ".zip"}
+    matches = list(att_dir.glob(f"{attachment_id}__*")) if att_dir.exists() else []
+    if not matches:
+        matches = list(att_dir.glob(f"{attachment_id}.*")) if att_dir.exists() else []
+    if not matches:
+        return {"error": f"Attachment {attachment_id} not found."}
+    p = matches[0]
+    if p.suffix.lower() not in allowed:
+        return {"error": f"Attachment type {p.suffix!r} is not accepted."}
+    data = p.read_bytes()
+    name = p.name.split("_", 1)[-1] if "_" in p.name else p.name  # strip id prefix if present
+    # vault name is stored as <id>__<orig-name>
+    if "__" in p.name:
+        name = p.name.split("__", 1)[1]
+    target = "auto" if project_id in (None, "", "auto") else (None if project_id == "inbox" else int(project_id))
+    res = ledger.ingest(data, name, ctx["actor"], project_id=target, source="upload",
+                        user_id=ctx["user"] and ctx["user"]["id"])
+    if res.get("entry_id") and provider.configured():
+        ai.queue_reads([res["entry_id"]])
+    return {"attachment_id": attachment_id, "name": name, "entry_id": res.get("entry_id"),
+            "rec": res.get("rec"), "skipped": bool(res.get("skipped")), "duplicate_of": res.get("duplicate_of")}
+
+
 @tool("auto_match_statements", "write", "Match card-statement charges to lines automatically.")
 def _automatch(ctx):
     return reconcile.auto_match(ctx["actor"])
@@ -291,6 +322,8 @@ def needs_confirmation(name, mode, args=None):
 
 def describe(name, args):
     """A plain-English line for a pending action card."""
+    if name == "file_attachment":
+        return f"File attachment {args.get('attachment_id')} into " + (f"project {args['project_id']}" if args.get('project_id') else "the active project")
     try:
         if name in ("delete_lines", "update_lines", "verify_lines", "mark_not_duplicate", "move_to_project",
                     "read_with_ai"):
@@ -354,7 +387,7 @@ def system_prompt(user):
         title = r and r["title"]
     return (
         "You operate Receipt Ledger, an app that turns receipts and invoices into reimbursement packets that prove "
-        "what work cost. Lines have REC numbers (REC-001…) within a project. Use the tools to look things up before "
+        "what work cost. Lines have REC numbers (REC-001…) within a project. Users can attach files with the paperclip in chat: image/PDF parts are the receipt itself, and each attachment note gives its attachment_id. If an attachment looks like a receipt, describe what you read (vendor, date, total) and offer to file it by calling file_attachment with its attachment_id (defaults to the active project). Use the tools to look things up before "
         "you answer and to make changes when asked. Never invent amounts, dates or vendors: read them from the data. "
         "Amounts in results are in cents (total_cents 1250 = 12.50); when you set amounts, write them like 12.50. "
         "After changing anything, say exactly what changed (REC, vendor, amount). Ask a short question when a request "
@@ -387,19 +420,69 @@ def _save(cid, user, contents, transcript, pending):
                    json.dumps(pending) if pending else None, db.now()))
 
 
+_IMAGE_MIMES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"}
+_TEXT_EXTS = {".txt", ".csv", ".eml", ".html", ".htm"}
+
+def _attachment_parts(attachments):
+    """Attachments [{id,name,mime}] -> (parts for the model, transcript meta)."""
+    from .config import paths as _paths
+    att_dir = _paths.vault / "ai_attachments"
+    parts, meta = [], []
+    for att in attachments or []:
+        aid = att.get("id")
+        if not aid:
+            continue
+        matches = list(att_dir.glob(f"{aid}__*")) if att_dir.exists() else []
+        if not matches:
+            matches = list(att_dir.glob(f"{aid}.*")) if att_dir.exists() else []
+        if not matches:
+            raise ledger.LedgerError(f"Attachment {aid} not found. Re-attach the file.")
+        p = matches[0]
+        name = att.get("name") or p.name
+        mime = att.get("mime") or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        data = p.read_bytes()
+        meta.append({"id": aid, "name": name, "mime": mime, "size": len(data)})
+        if mime in _IMAGE_MIMES or p.suffix.lower() == ".pdf":
+            parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(data).decode()}})
+            parts.append({"text": f"[Attached file: {name} ({mime}, {len(data)} bytes). The receipt content is in the preceding image/PDF part. To file it, use the file_attachment tool with attachment_id \"{aid}\".]"})
+        elif p.suffix.lower() in _TEXT_EXTS or mime.startswith("text/"):
+            try:
+                txt = data.decode("utf-8", errors="replace")[:12000]
+            except Exception:
+                txt = f"[binary {mime}]"
+            parts.append({"text": f"[Attached file: {name} ({mime})]\n--- begin file ---\n{txt}\n--- end file ---\nTo file it as a receipt line, use file_attachment with attachment_id \"{aid}\"."})
+        else:
+            # ZIP and others: note only — AI can file it via file_attachment
+            parts.append({"text": f"[Attached file: {name} ({mime}, {len(data)} bytes). Binary archive — use file_attachment with attachment_id \"{aid}\" to import it.]"})
+    return parts, meta
+
 def mode():
     return db.get_setting("ai_control")
 
 
-def chat(message, user, conversation_id=None, via="ai"):
+def chat(message, user, conversation_id=None, attachments=None, via="ai"):
     m = mode()
     if m not in ("assist", "pilot"):
         raise ledger.Forbidden("AI control is off. Turn it on in Settings → AI.")
     cid, contents, transcript, pending = _load(conversation_id, user)
     if pending:
         raise ledger.LedgerError("Answer the pending confirmation first.")
-    contents.append({"role": "user", "parts": [{"text": message}]})
-    transcript.append({"role": "user", "text": message})
+    text = (message or "").strip()
+    atts = attachments or []
+    if not text and not atts:
+        raise ledger.LedgerError("Send a message or attach a file.")
+    parts, meta = _attachment_parts(atts)
+    if text:
+        parts.append({"text": text})
+    elif meta:
+        parts.append({"text": "What is in this file? If it looks like a receipt, tell me what you read and offer to file it."})
+    else:
+        parts.append({"text": text})
+    contents.append({"role": "user", "parts": parts})
+    entry = {"role": "user", "text": text or (f"Attached {len(meta)} file(s)")}
+    if meta:
+        entry["attachments"] = meta
+    transcript.append(entry)
     return _loop(cid, user, contents, transcript, {"calls": [], "results": [], "index": 0}, m)
 
 
