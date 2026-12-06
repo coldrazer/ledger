@@ -9,7 +9,7 @@ pypdfium2>=4.30
 fpdf2>=2.8
 qrcode>=7.4
 openpyxl>=3.1
-keyring>=25; sys_platform == "darwin"
+keyring>=25.7.0; sys_platform == "darwin"
 cryptography>=42
 sqlite-vec>=0.1
 authlib>=1.3
